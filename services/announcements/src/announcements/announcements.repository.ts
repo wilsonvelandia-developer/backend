@@ -8,10 +8,20 @@ import { AnnouncementRow, Announcement, CreateAnnouncementInput, UpdateAnnouncem
 export class AnnouncementsRepository {
   constructor(private readonly pool: Pool) {}
 
-  async findAll(tournamentId?: string, priority?: string): Promise<Announcement[]> {
+  async findAll(tournamentId?: string, priority?: string, ownerUserId?: string): Promise<Announcement[]> {
     const conditions: string[] = [];
     const values: unknown[] = [];
     let idx = 1;
+
+    // Ownership filter: non-admin only sees announcements they authored OR from their tournaments
+    if (ownerUserId) {
+      conditions.push(`(
+        author_id = $${idx}
+        OR EXISTS (SELECT 1 FROM tournament_staff ts WHERE ts.tournament_id = announcements.tournament_id AND ts.user_id = $${idx})
+      )`);
+      values.push(ownerUserId);
+      idx++;
+    }
 
     if (tournamentId) {
       conditions.push(`tournament_id = $${idx}`);

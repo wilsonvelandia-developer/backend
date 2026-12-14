@@ -263,8 +263,13 @@ export function buildAuthRouter(pool: Pool): Router {
 
       logger.info({ userId: user.id, roles: userResponse.roles }, 'User logged in');
 
+      // If mobile client, include tokens in response body (mobile can't use httpOnly cookies)
+      const isMobileClient = req.headers['x-client-type'] === 'mobile';
+
       res.json({
-        data: userResponse,
+        data: isMobileClient
+          ? { user: userResponse, accessToken, refreshToken }
+          : userResponse,
         success: true,
         message: 'Sesión iniciada correctamente',
       });
@@ -296,7 +301,10 @@ export function buildAuthRouter(pool: Pool): Router {
 
   router.post('/refresh', async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const refreshToken = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined;
+      // Mobile clients send refresh token in body or Cookie header; web uses httpOnly cookie
+      const refreshToken = req.cookies?.[REFRESH_COOKIE_NAME] as string | undefined
+        ?? (req.body as { refreshToken?: string })?.refreshToken
+        ?? undefined;
       if (!refreshToken) {
         return next(new UnauthorizedError('No refresh token'));
       }
@@ -321,7 +329,16 @@ export function buildAuthRouter(pool: Pool): Router {
       const newRefreshToken = await createRefreshToken(userId);
       res.cookie(REFRESH_COOKIE_NAME, newRefreshToken, REFRESH_COOKIE_OPTIONS);
 
-      res.json({ data: userResponse, success: true, message: 'Sesión renovada' });
+      // If mobile client, include tokens in response body
+      const isMobileClient = req.headers['x-client-type'] === 'mobile';
+
+      res.json({
+        data: isMobileClient
+          ? { user: userResponse, accessToken, refreshToken: newRefreshToken }
+          : userResponse,
+        success: true,
+        message: 'Sesión renovada',
+      });
     } catch (err) {
       next(err);
     }
@@ -547,12 +564,15 @@ export function buildAuthRouter(pool: Pool): Router {
       const displayName = dto.name
         ?? [dto.firstName, dto.secondName, dto.firstLastName, dto.secondLastName].filter(Boolean).join(' ');
 
+      // Track who created this user (for data isolation)
+      const creatorId = req.headers['x-user-id'] as string | undefined;
+
       // Create user
       const userResult = await pool.query<{ id: string }>(
         `INSERT INTO users (email, password_hash, name, first_name, second_name, first_last_name, second_last_name,
                             document_type, document_number, birth_date, phone, photo_url,
-                            document_front_url, document_back_url, eps_file_url)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
+                            document_front_url, document_back_url, eps_file_url, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
         [
           dto.email, passwordHash, displayName,
           dto.firstName ?? null, dto.secondName ?? null,
@@ -560,6 +580,7 @@ export function buildAuthRouter(pool: Pool): Router {
           dto.documentType ?? null, dto.documentNumber ?? null,
           dto.birthDate ?? null, dto.phone ?? null, dto.photoUrl ?? null,
           dto.documentFrontUrl ?? null, dto.documentBackUrl ?? null, dto.epsFileUrl ?? null,
+          creatorId ?? null,
         ],
       );
       const userId = userResult.rows[0].id;

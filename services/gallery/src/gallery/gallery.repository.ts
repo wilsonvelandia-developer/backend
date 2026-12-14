@@ -8,10 +8,20 @@ import { GalleryPhotoRow, GalleryPhoto, CreateGalleryPhotoInput, mapGalleryPhoto
 export class GalleryRepository {
   constructor(private readonly pool: Pool) {}
 
-  async findAll(tournamentId?: string, matchId?: string, teamId?: string): Promise<GalleryPhoto[]> {
+  async findAll(tournamentId?: string, matchId?: string, teamId?: string, ownerUserId?: string): Promise<GalleryPhoto[]> {
     const conditions: string[] = [];
     const values: unknown[] = [];
     let idx = 1;
+
+    // Ownership filter: non-admin only sees albums they uploaded OR from their tournaments
+    if (ownerUserId) {
+      conditions.push(`(
+        uploaded_by = $${idx}
+        OR EXISTS (SELECT 1 FROM tournament_staff ts WHERE ts.tournament_id = gallery_photos.tournament_id AND ts.user_id = $${idx})
+      )`);
+      values.push(ownerUserId);
+      idx++;
+    }
 
     if (tournamentId) {
       conditions.push(`tournament_id = $${idx}`);

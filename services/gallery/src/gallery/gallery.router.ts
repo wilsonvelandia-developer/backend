@@ -25,7 +25,10 @@ export function buildGalleryRouter(service: GalleryService): Router {
   router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const q = galleryQuerySchema.parse(req.query);
-      const photos = await service.getAll(q.tournamentId, q.matchId, q.teamId);
+      // Data isolation: non-admin only sees albums they uploaded or from their tournaments
+      const roles = JSON.parse((req.headers['x-user-roles'] as string) ?? '[]') as string[];
+      const ownerUserId = roles.includes('admin') ? undefined : (req.headers['x-user-id'] as string | undefined);
+      const photos = await service.getAll(q.tournamentId, q.matchId, q.teamId, ownerUserId);
       res.json({ data: photos });
     } catch (err) {
       if (err instanceof ZodError) return next(new ValidationError('Invalid query', parseZodError(err)));
@@ -58,11 +61,13 @@ export function buildGalleryRouter(service: GalleryService): Router {
     }
   });
 
-  // DELETE /gallery/:id
-  router.delete('/:id', requireRole('admin'), async (req: Request, res: Response, next: NextFunction) => {
+  // DELETE /gallery/:id — only uploader or admin
+  router.delete('/:id', requireRole('admin', 'organizer'), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { id } = galleryPhotoIdSchema.parse(req.params);
-      await service.delete(id);
+      const roles = JSON.parse((req.headers['x-user-roles'] as string) ?? '[]') as string[];
+      const userId = req.headers['x-user-id'] as string | undefined;
+      await service.delete(id, userId, roles.includes('admin'));
       res.status(204).send();
     } catch (err) {
       if (err instanceof ZodError) return next(new ValidationError('Invalid id', parseZodError(err)));

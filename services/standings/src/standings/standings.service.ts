@@ -5,6 +5,8 @@ export interface GroupStandingEntry {
   teamId: string;
   teamName: string;
   teamShort: string | null;
+  teamImageUrl: string | null;
+  teamColor: string | null;
   played: number;
   wins: number;
   draws: number;

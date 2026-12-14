@@ -37,6 +37,14 @@ export function buildTournamentsRouter(service: TournamentsService, audit?: Audi
   router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const filters = listTournamentsSchema.parse(req.query);
+
+      // Data isolation: non-admin users only see their own tournaments
+      const roles = JSON.parse((req.headers['x-user-roles'] as string) ?? '[]') as string[];
+      if (!roles.includes('admin')) {
+        const userId = req.headers['x-user-id'] as string | undefined;
+        if (userId) (filters as Record<string, unknown>)['userId'] = userId;
+      }
+
       const result  = await service.getAll(filters);
       res.json({
         data:     result.data,

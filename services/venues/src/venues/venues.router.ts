@@ -25,7 +25,10 @@ export function buildVenuesRouter(service: VenuesService): Router {
   router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const q = venueQuerySchema.parse(req.query);
-      const venues = await service.getAll(q.tournamentId, q.search);
+      // Data isolation: non-admin users only see their own venues + venues in their tournaments
+      const roles = JSON.parse((req.headers['x-user-roles'] as string) ?? '[]') as string[];
+      const ownerUserId = roles.includes('admin') ? undefined : (req.headers['x-user-id'] as string | undefined);
+      const venues = await service.getAll(q.tournamentId, q.search, ownerUserId);
       res.json({ data: venues });
     } catch (err) {
       if (err instanceof ZodError) return next(new ValidationError('Invalid query', parseZodError(err)));
@@ -60,7 +63,8 @@ export function buildVenuesRouter(service: VenuesService): Router {
   router.post('/', requireRole('admin', 'organizer'), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const dto = createVenueSchema.parse(req.body);
-      const venue = await service.create(dto);
+      const userId = req.headers['x-user-id'] as string | undefined;
+      const venue = await service.create(dto, userId);
       res.status(201).json({ data: venue });
     } catch (err) {
       if (err instanceof ZodError) return next(new ValidationError('Invalid venue data', parseZodError(err)));
@@ -68,12 +72,14 @@ export function buildVenuesRouter(service: VenuesService): Router {
     }
   });
 
-  // PUT /venues/:id
+  // PUT /venues/:id — only creator or admin can edit
   router.put('/:id', requireRole('admin', 'organizer'), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { id } = venueIdSchema.parse(req.params);
       const dto = updateVenueSchema.parse(req.body);
-      const venue = await service.update(id, dto);
+      const roles = JSON.parse((req.headers['x-user-roles'] as string) ?? '[]') as string[];
+      const userId = req.headers['x-user-id'] as string | undefined;
+      const venue = await service.update(id, dto, userId, roles.includes('admin'));
       res.json({ data: venue });
     } catch (err) {
       if (err instanceof ZodError) return next(new ValidationError('Invalid venue data', parseZodError(err)));
@@ -81,11 +87,13 @@ export function buildVenuesRouter(service: VenuesService): Router {
     }
   });
 
-  // DELETE /venues/:id
-  router.delete('/:id', requireRole('admin'), async (req: Request, res: Response, next: NextFunction) => {
+  // DELETE /venues/:id — only creator or admin can delete
+  router.delete('/:id', requireRole('admin', 'organizer'), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { id } = venueIdSchema.parse(req.params);
-      await service.delete(id);
+      const roles = JSON.parse((req.headers['x-user-roles'] as string) ?? '[]') as string[];
+      const userId = req.headers['x-user-id'] as string | undefined;
+      await service.delete(id, userId, roles.includes('admin'));
       res.status(204).send();
     } catch (err) {
       if (err instanceof ZodError) return next(new ValidationError('Invalid id', parseZodError(err)));

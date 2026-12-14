@@ -139,9 +139,30 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
 
     const roleFilter = req.query['role'] as string | undefined;
 
+    // Data isolation: non-admin organizers only see users they created
+    const requestingRoles = JSON.parse((req.headers['x-user-roles'] as string) ?? '[]') as string[];
+    const isAdmin = requestingRoles.includes('admin');
+    const requestingUserId = req.headers['x-user-id'] as string | undefined;
+
+    const ownerConditions: string[] = ['u.is_active = TRUE'];
+    const ownerValues: unknown[] = [];
+    let idx = 1;
+
+    // Organizers see only users they created (or themselves)
+    if (!isAdmin && requestingUserId) {
+      ownerConditions.push(`(u.created_by = $${idx} OR u.id = $${idx})`);
+      ownerValues.push(requestingUserId);
+      idx++;
+    }
+    if (roleFilter) {
+      ownerConditions.push(`ur.role_id = $${idx}`);
+      ownerValues.push(roleFilter);
+      idx++;
+    }
+
+    const whereClause = ownerConditions.join(' AND ');
     let usersResult;
     if (roleFilter) {
-      // Filter users by role
       usersResult = await pool.query<UserRow>(
         `SELECT DISTINCT u.id, u.email, u.name, u.first_name, u.second_name, u.first_last_name, u.second_last_name,
                 u.document_type, u.document_number, u.birth_date, u.phone, u.photo_url, u.avatar_url,
@@ -149,17 +170,18 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
                 u.is_active, u.created_at, u.updated_at
          FROM users u
          JOIN user_roles ur ON ur.user_id = u.id
-         WHERE u.is_active = TRUE AND ur.role_id = $1
+         WHERE ${whereClause}
          ORDER BY u.name`,
-        [roleFilter],
+        ownerValues,
       );
     } else {
       usersResult = await pool.query<UserRow>(
-        `SELECT id, email, name, first_name, second_name, first_last_name, second_last_name,
-                document_type, document_number, birth_date, phone, photo_url, avatar_url,
-                document_front_url, document_back_url, eps_file_url,
-                is_active, created_at, updated_at
-         FROM users WHERE is_active = TRUE ORDER BY name`,
+        `SELECT u.id, u.email, u.name, u.first_name, u.second_name, u.first_last_name, u.second_last_name,
+                u.document_type, u.document_number, u.birth_date, u.phone, u.photo_url, u.avatar_url,
+                u.document_front_url, u.document_back_url, u.eps_file_url,
+                u.is_active, u.created_at, u.updated_at
+         FROM users u WHERE ${whereClause} ORDER BY u.name`,
+        ownerValues,
       );
     }
 
@@ -202,6 +224,7 @@ router.get('/by-document/:documentNumber', async (req: Request, res: Response, n
     const result = await pool.query<UserRow>(
       `SELECT id, email, name, first_name, second_name, first_last_name, second_last_name,
               document_type, document_number, birth_date, phone, photo_url, avatar_url,
+              document_front_url, document_back_url, eps_file_url,
               is_active, created_at, updated_at
        FROM users WHERE document_number = $1 AND is_active = TRUE LIMIT 1`,
       [documentNumber.trim()],
@@ -271,11 +294,27 @@ router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
     // Allow admin/organizer OR the user themselves (except role changes)
     const requestingUserId = req.headers['x-user-id'] as string | undefined;
     const requesterRoles = JSON.parse((req.headers['x-user-roles'] as string) ?? '[]') as string[];
-    const isAdminOrOrg = requesterRoles.includes('admin') || requesterRoles.includes('organizer');
+    const isAdmin = requesterRoles.includes('admin');
+    const isOrganizer = requesterRoles.includes('organizer');
+    const isAdminOrOrg = isAdmin || isOrganizer;
+    const isSelf = requestingUserId === id;
 
-    if (!isAdminOrOrg && requestingUserId !== id) {
+    if (!isAdminOrOrg && !isSelf) {
       return next(new ForbiddenError('No tienes permisos para editar este perfil'));
     }
+
+    // Data isolation: an organizer can only edit users they created (or themselves).
+    // Admin can edit anyone.
+    if (isOrganizer && !isAdmin && !isSelf) {
+      const ownerCheck = await pool.query<{ created_by: string | null }>(
+        `SELECT created_by FROM users WHERE id = $1`, [id],
+      );
+      const createdBy = ownerCheck.rows[0]?.created_by;
+      if (createdBy !== requestingUserId) {
+        return next(new ForbiddenError('Solo puedes editar usuarios que tú creaste'));
+      }
+    }
+
     // Only admin/organizer can change roles
     if (dto.roles && !isAdminOrOrg) {
       return next(new ForbiddenError('Solo administradores pueden cambiar roles'));
@@ -399,6 +438,18 @@ router.delete('/:id', async (req: Request, res: Response, next: NextFunction) =>
     const requestingUserId = req.headers['x-user-id'] as string | undefined;
     if (requestingUserId === id) {
       return next(new ValidationError('No puedes desactivar tu propia cuenta'));
+    }
+
+    // Data isolation: an organizer can only delete users they created. Admin can delete anyone.
+    const requesterRoles = JSON.parse((req.headers['x-user-roles'] as string) ?? '[]') as string[];
+    if (!requesterRoles.includes('admin')) {
+      const ownerCheck = await pool.query<{ created_by: string | null }>(
+        `SELECT created_by FROM users WHERE id = $1`, [id],
+      );
+      const createdBy = ownerCheck.rows[0]?.created_by;
+      if (createdBy !== requestingUserId) {
+        return next(new ForbiddenError('Solo puedes desactivar usuarios que tú creaste'));
+      }
     }
 
     const result = await pool.query(

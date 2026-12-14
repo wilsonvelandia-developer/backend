@@ -10,6 +10,7 @@ export interface MatchRow {
   scheduled_at: Date | null;
   status:       MatchStatus;
   winner_id:    string | null;
+  round:        string | null;
   created_at:   Date;
   updated_at:   Date;
 }
@@ -23,6 +24,7 @@ export function mapMatchRow(row: MatchRow): Match {
     scheduledAt: row.scheduled_at ? row.scheduled_at.toISOString() : null,
     status:      row.status,
     winnerId:    row.winner_id,
+    round:       row.round ?? undefined,
     createdAt:   row.created_at.toISOString(),
     updatedAt:   row.updated_at.toISOString(),
   };

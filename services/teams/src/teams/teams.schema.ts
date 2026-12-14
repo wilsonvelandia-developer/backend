@@ -61,18 +61,24 @@ const playerBaseSchema = z.object({
     .default(null),
 });
 
-export const createPlayerSchema = playerBaseSchema.extend({
-  // New fields for player-user linking
-  documentType:   z.string().max(20).nullable().default(null),
-  documentNumber: z.string().max(30).nullable().default(null),
-  userId:         z.string().uuid().nullable().default(null),
-  email:          z.string().email().nullable().default(null),
-  phone:          z.string().max(30).nullable().default(null),
-  birthDate:      z.string().nullable().default(null),
-});
+// Personal / document fields shared by create and update
+const playerPersonalFields = {
+  documentType:     z.string().max(20).nullable().default(null),
+  documentNumber:   z.string().max(30).nullable().default(null),
+  userId:           z.string().uuid().nullable().default(null),
+  email:            z.string().email().nullable().default(null),
+  phone:            z.string().max(30).nullable().default(null),
+  birthDate:        z.string().nullable().default(null),
+  photoUrl:         z.string().max(1000).nullable().default(null),
+  documentFrontUrl: z.string().max(1000).nullable().default(null),
+  documentBackUrl:  z.string().max(1000).nullable().default(null),
+  epsFileUrl:       z.string().max(1000).nullable().default(null),
+};
+
+export const createPlayerSchema = playerBaseSchema.extend(playerPersonalFields);
 
 export const updatePlayerSchema = playerBaseSchema
-  .extend({ isActive: z.boolean().optional() })
+  .extend({ isActive: z.boolean().optional(), ...playerPersonalFields })
   .partial()
   .refine(
     (data) => Object.keys(data).length > 0,

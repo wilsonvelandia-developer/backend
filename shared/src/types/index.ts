@@ -145,6 +145,17 @@ export interface Player {
   position: string | null;
   isActive: boolean;
   createdAt: string;
+  // Optional personal data (from linked user) — populated on detail/edit views
+  userId?: string | null;
+  documentType?: string | null;
+  documentNumber?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  birthDate?: string | null;
+  photoUrl?: string | null;
+  documentFrontUrl?: string | null;
+  documentBackUrl?: string | null;
+  epsFileUrl?: string | null;
 }
 
 // ──────────────────────────────────────────────
@@ -161,8 +172,21 @@ export interface Match {
   scheduledAt: string | null;
   status: MatchStatus;
   winnerId: string | null;
+  round?: string;
   createdAt: string;
   updatedAt: string;
+  // Enriched fields (attached by findAll: team names, crests, colors, scores)
+  homeTeamName?: string;
+  awayTeamName?: string;
+  homeTeamImageUrl?: string | null;
+  awayTeamImageUrl?: string | null;
+  homeColorPrimary?: string | null;
+  awayColorPrimary?: string | null;
+  homeScore?: number | null;
+  awayScore?: number | null;
+  homeSetsWon?: number;
+  awaySetsWon?: number;
+  venue?: string | null;
 }
 
 export interface MatchPeriod {

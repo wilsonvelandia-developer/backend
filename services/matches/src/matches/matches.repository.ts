@@ -91,6 +91,18 @@ export class MatchesRepository {
     const values: unknown[] = [];
     let idx = 1;
 
+    // Ownership filter: non-admin users only see matches from tournaments they belong to
+    if ((filters as Record<string, unknown>)['userId']) {
+      const uid = (filters as Record<string, unknown>)['userId'];
+      conditions.push(`(
+        EXISTS (SELECT 1 FROM tournament_staff ts JOIN phases ph ON ph.tournament_id = ts.tournament_id WHERE ph.id = m.phase_id AND ts.user_id = $${idx})
+        OR EXISTS (SELECT 1 FROM team_members tm WHERE (tm.team_id = m.home_team_id OR tm.team_id = m.away_team_id) AND tm.user_id = $${idx})
+        OR EXISTS (SELECT 1 FROM players pl WHERE (pl.team_id = m.home_team_id OR pl.team_id = m.away_team_id) AND pl.user_id = $${idx})
+      )`);
+      values.push(uid);
+      idx++;
+    }
+
     if (filters.phaseId) { conditions.push(`m.phase_id = $${idx++}`);                                  values.push(filters.phaseId); }
     if (filters.teamId)  { conditions.push(`(m.home_team_id = $${idx} OR m.away_team_id = $${idx++})`); values.push(filters.teamId); }
     if (filters.status)  { conditions.push(`m.status = $${idx++}`);                                    values.push(filters.status); }
@@ -104,11 +116,17 @@ export class MatchesRepository {
 
     const result = await this.pool.query<MatchRow & {
       home_team_name: string; away_team_name: string;
+      home_team_image_url: string | null; away_team_image_url: string | null;
+      home_color_primary: string | null; away_color_primary: string | null;
       home_score: number; away_score: number; _total: string;
     }>(
       `SELECT m.*,
               ht.name AS home_team_name,
               at.name AS away_team_name,
+              ht.image_url AS home_team_image_url,
+              at.image_url AS away_team_image_url,
+              ht.color_primary AS home_color_primary,
+              at.color_primary AS away_color_primary,
               COALESCE((SELECT SUM(mp.home_score) FROM match_periods mp WHERE mp.match_id = m.id), 0)::int AS home_score,
               COALESCE((SELECT SUM(mp.away_score) FROM match_periods mp WHERE mp.match_id = m.id), 0)::int AS away_score,
               COUNT(*) OVER()::int AS _total
@@ -158,6 +176,10 @@ export class MatchesRepository {
         ...mapMatchRow(row),
         homeTeamName: row.home_team_name,
         awayTeamName: row.away_team_name,
+        homeTeamImageUrl: row.home_team_image_url,
+        awayTeamImageUrl: row.away_team_image_url,
+        homeColorPrimary: row.home_color_primary,
+        awayColorPrimary: row.away_color_primary,
         homeScore: row.home_score,
         awayScore: row.away_score,
         homeSetsWon,

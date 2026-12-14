@@ -1,0 +1,408 @@
+openapi: 3.0.3
+info:
+  title: OlimpicApp API
+  description: |
+    API pública de OlimpicApp — Plataforma de gestión de torneos deportivos multi-deporte.
+    
+    ## Autenticación
+    - Endpoints públicos (`/public/*`): sin autenticación
+    - Endpoints protegidos (`/api/*`): requieren cookie `auth_token` (JWT httpOnly)
+    - API keys: `Authorization: Bearer olp_xxxxx` (generadas desde /api/modules/api-keys)
+    
+    ## Límites
+    - Rate limit: 100 requests/min por IP
+    - Paginación: `?page=1&pageSize=20` (máximo 100)
+    
+    ## Errores
+    Todas las respuestas siguen el formato: `{ data, success, message }`
+  version: 1.0.0
+  contact:
+    name: OlimpicApp
+    url: https://olimpicapp.com
+  license:
+    name: Proprietary
+
+servers:
+  - url: http://localhost:3000
+    description: Desarrollo local
+  - url: https://api.olimpicapp.com
+    description: Producción
+
+tags:
+  - name: Public - Tournaments
+    description: Consulta pública de torneos (sin autenticación)
+  - name: Public - Teams
+    description: Consulta pública de equipos
+  - name: Public - Matches
+    description: Consulta pública de partidos y resultados
+  - name: Public - Standings
+    description: Tabla de posiciones pública
+  - name: Public - Plans
+    description: Planes de suscripción
+  - name: Public - Calendar
+    description: Exportación de calendario iCal
+  - name: Auth
+    description: Autenticación y sesiones
+  - name: Payments
+    description: Pasarela de pagos multi-proveedor
+  - name: Invoicing
+    description: Facturación electrónica DIAN
+  - name: Modules
+    description: Módulos configurables por plan
+
+paths:
+  /public/tournaments:
+    get:
+      tags: [Public - Tournaments]
+      summary: Listar torneos públicos
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, default: 20, maximum: 100 }
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: sportId
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Lista de torneos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResponse'
+
+  /public/tournaments/{id}:
+    get:
+      tags: [Public - Tournaments]
+      summary: Detalle de un torneo
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Torneo encontrado
+        '404':
+          description: Torneo no encontrado
+
+  /public/teams:
+    get:
+      tags: [Public - Teams]
+      summary: Listar equipos
+      parameters:
+        - name: tournamentId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, default: 20 }
+      responses:
+        '200':
+          description: Lista de equipos
+
+  /public/matches:
+    get:
+      tags: [Public - Matches]
+      summary: Listar partidos
+      parameters:
+        - name: tournamentId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: status
+          in: query
+          schema: { type: string, enum: [scheduled, in_progress, finished] }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+      responses:
+        '200':
+          description: Lista de partidos con resultados
+
+  /public/standings:
+    get:
+      tags: [Public - Standings]
+      summary: Tabla de posiciones
+      parameters:
+        - name: tournamentId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Standings del torneo
+
+  /public/plans:
+    get:
+      tags: [Public - Plans]
+      summary: Planes de suscripción disponibles
+      responses:
+        '200':
+          description: Lista de planes activos con precios y features
+
+  /public/calendar/{tournamentId}.ics:
+    get:
+      tags: [Public - Calendar]
+      summary: Exportar fixture como iCal
+      parameters:
+        - name: tournamentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Archivo iCal con todos los partidos
+          content:
+            text/calendar:
+              schema: { type: string }
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Iniciar sesión
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, minLength: 6 }
+      responses:
+        '200':
+          description: Login exitoso (setea cookies httpOnly)
+        '401':
+          description: Credenciales inválidas
+        '429':
+          description: Demasiados intentos
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Renovar token de acceso
+      responses:
+        '200':
+          description: Token renovado
+        '401':
+          description: Refresh token inválido o expirado
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Cerrar sesión
+      responses:
+        '200':
+          description: Sesión cerrada, cookies eliminadas
+
+  /api/payments/gateway/checkout:
+    post:
+      tags: [Payments]
+      summary: Generar checkout de pago (multi-proveedor)
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [concept, amountInCents, customerEmail]
+              properties:
+                provider: { type: string, enum: [wompi, epayco, mercadopago, bold, payu, stripe] }
+                concept: { type: string, description: 'enrollment, subscription, shop, etc.' }
+                amountInCents: { type: integer, minimum: 100 }
+                customerEmail: { type: string, format: email }
+                customerName: { type: string }
+                description: { type: string }
+                tournamentId: { type: string, format: uuid }
+                redirectUrl: { type: string, format: uri }
+      responses:
+        '200':
+          description: Datos de checkout generados
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      checkoutUrl: { type: string }
+                      widgetData: { type: object }
+                      reference: { type: string }
+                      provider: { type: string }
+
+  /api/payments/providers:
+    get:
+      tags: [Payments]
+      summary: Listar proveedores de pago disponibles
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200':
+          description: Lista de proveedores activos
+
+  /api/payments/gateway/webhook/{provider}:
+    post:
+      tags: [Payments]
+      summary: Webhook de confirmación de pago
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, enum: [wompi, epayco, mercadopago, bold, payu, stripe] }
+      responses:
+        '200':
+          description: Webhook procesado
+        '401':
+          description: Firma inválida
+
+  /api/invoicing/generate:
+    post:
+      tags: [Invoicing]
+      summary: Generar factura/recibo manualmente
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customerName, customerEmail, items, concept]
+              properties:
+                customerName: { type: string }
+                customerEmail: { type: string }
+                customerNit: { type: string }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      description: { type: string }
+                      quantity: { type: integer }
+                      unitPrice: { type: number }
+                      taxPercent: { type: number, default: 19 }
+                concept: { type: string }
+                paymentReference: { type: string }
+      responses:
+        '200':
+          description: Factura generada
+
+  /api/invoicing/{id}/receipt:
+    get:
+      tags: [Invoicing]
+      summary: Ver recibo/factura como HTML imprimible
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: HTML del recibo
+          content:
+            text/html:
+              schema: { type: string }
+
+  /api/modules/features:
+    get:
+      tags: [Modules]
+      summary: Listar todas las features de la plataforma
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200':
+          description: Features con planes asignados
+
+  /api/modules/predictions/pools:
+    get:
+      tags: [Modules]
+      summary: Listar pollas de predicciones
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: tournamentId
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Lista de pollas activas
+
+  /api/modules/elo/{tournamentId}:
+    get:
+      tags: [Modules]
+      summary: Ranking Elo de equipos
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: tournamentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Ratings Elo ordenados descendentemente
+
+  /api/modules/analytics/{tournamentId}:
+    get:
+      tags: [Modules]
+      summary: Dashboard de métricas del torneo
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - name: tournamentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Métricas consolidadas
+
+  /api/modules/data-export/my-data:
+    get:
+      tags: [Modules]
+      summary: Exportar mis datos personales (Habeas Data)
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200':
+          description: Todos los datos del usuario exportados
+    delete:
+      tags: [Modules]
+      summary: Derecho al olvido — anonimizar mis datos
+      security: [{ cookieAuth: [] }]
+      responses:
+        '200':
+          description: Datos anonimizados
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: auth_token
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: API Key (olp_xxx)
+
+  schemas:
+    PaginatedResponse:
+      type: object
+      properties:
+        data: { type: array, items: { type: object } }
+        total: { type: integer }
+        page: { type: integer }
+        pageSize: { type: integer }
+        success: { type: boolean }
+        message: { type: string }
+
+    ApiResponse:
+      type: object
+      properties:
+        data: { type: object, nullable: true }
+        success: { type: boolean }
+        message: { type: string }

@@ -72,24 +72,37 @@ export class TeamsService {
   async createPlayer(teamId: string, dto: CreatePlayerDto): Promise<Player> {
     return this.repo.createPlayer(teamId, {
       teamId,
-      name:           dto.name,
-      jerseyNumber:   dto.jerseyNumber,
-      position:       dto.position ?? null,
-      documentType:   dto.documentType ?? null,
-      documentNumber: dto.documentNumber ?? null,
-      userId:         dto.userId ?? null,
-      email:          dto.email ?? null,
-      phone:          dto.phone ?? null,
-      birthDate:      dto.birthDate ?? null,
+      name:             dto.name,
+      jerseyNumber:     dto.jerseyNumber,
+      position:         dto.position ?? null,
+      documentType:     dto.documentType ?? null,
+      documentNumber:   dto.documentNumber ?? null,
+      userId:           dto.userId ?? null,
+      email:            dto.email ?? null,
+      phone:            dto.phone ?? null,
+      birthDate:        dto.birthDate ?? null,
+      photoUrl:         dto.photoUrl ?? null,
+      documentFrontUrl: dto.documentFrontUrl ?? null,
+      documentBackUrl:  dto.documentBackUrl ?? null,
+      epsFileUrl:       dto.epsFileUrl ?? null,
     });
   }
 
   async updatePlayer(teamId: string, playerId: string, dto: UpdatePlayerDto): Promise<Player> {
     return this.repo.updatePlayer(teamId, playerId, {
-      ...(dto.name         !== undefined && { name:         dto.name }),
-      ...(dto.jerseyNumber !== undefined && { jerseyNumber: dto.jerseyNumber }),
-      ...(dto.position     !== undefined && { position:     dto.position }),
-      ...(dto.isActive     !== undefined && { isActive:     dto.isActive }),
+      ...(dto.name             !== undefined && { name:             dto.name }),
+      ...(dto.jerseyNumber     !== undefined && { jerseyNumber:     dto.jerseyNumber }),
+      ...(dto.position         !== undefined && { position:         dto.position }),
+      ...(dto.isActive         !== undefined && { isActive:         dto.isActive }),
+      ...(dto.documentType     !== undefined && { documentType:     dto.documentType }),
+      ...(dto.documentNumber   !== undefined && { documentNumber:   dto.documentNumber }),
+      ...(dto.email            !== undefined && { email:            dto.email }),
+      ...(dto.phone            !== undefined && { phone:            dto.phone }),
+      ...(dto.birthDate        !== undefined && { birthDate:        dto.birthDate }),
+      ...(dto.photoUrl         !== undefined && { photoUrl:         dto.photoUrl }),
+      ...(dto.documentFrontUrl !== undefined && { documentFrontUrl: dto.documentFrontUrl }),
+      ...(dto.documentBackUrl  !== undefined && { documentBackUrl:  dto.documentBackUrl }),
+      ...(dto.epsFileUrl       !== undefined && { epsFileUrl:       dto.epsFileUrl }),
     });
   }
 

@@ -245,3 +245,79 @@
 ### Cambiado
 - `server-unified.ts`: se integró `buildFeatureModulesRouter` montado en `/api/modules` con auth middleware
 - Todas las rutas de módulos pasan por `featureGate(code)` que valida el plan del usuario antes de permitir acceso
+
+### Agregado
+
+#### Pasarela de Pagos Wompi
+- Se creó `WompiService` (`modules/wompi.service.ts`): integración completa con Wompi Colombia incluyendo generación de firma SHA-256, Widget Checkout, API de transacciones, verificación de estado y validación de webhooks
+- Se creó tabla `wompi_transactions` (migración `1749600053000`): almacena todos los intentos de pago con referencia única, estado, monto, método de pago, IP y metadata
+- Se creó endpoint `POST /api/payments/wompi/checkout`: genera datos de checkout (publicKey, reference, signature) para el Widget frontend
+- Se creó endpoint `GET /api/payments/wompi/status/:reference`: consulta estado de transacción en DB y actualiza desde Wompi API
+- Se creó endpoint `POST /api/payments/wompi/webhook`: recibe eventos de Wompi, valida firma, actualiza estado y procesa confirmaciones automáticamente
+- Se creó endpoint `GET /api/payments/wompi/history`: historial de pagos del usuario autenticado
+- Procesamiento automático de pagos confirmados: inscripciones (ENROLL-*), órdenes de tienda (SHOP-*), suscripciones (SUB-*)
+- Variables de entorno configurables: `WOMPI_PUBLIC_KEY`, `WOMPI_PRIVATE_KEY`, `WOMPI_INTEGRITY_SECRET`, `WOMPI_EVENTS_SECRET`, `WOMPI_SANDBOX`
+- Soporte para sandbox (test) y producción según configuración
+
+### Agregado
+
+#### Sistema multi-pasarela de pagos (Strategy Pattern)
+- Se creó interfaz `PaymentGatewayAdapter` (`modules/payment-gateway/gateway.interface.ts`): contrato unificado para todos los proveedores con métodos `createCheckout`, `getTransactionStatus`, `validateWebhook`
+- Se creó `PaymentGatewayManager` (`modules/payment-gateway/gateway.manager.ts`): factory + strategy que resuelve el adapter correcto según configuración del admin
+- Se creó `WompiAdapter`: integración con Widget Checkout, firma SHA-256, webhooks
+- Se creó `EPaycoAdapter`: integración con ePayco Standard Checkout (PSE, Efecty, Baloto, Nequi, Daviplata)
+- Se creó `MercadoPagoAdapter`: integración con Checkout Pro preferences API, HMAC-SHA256 webhooks
+- Se creó `BoldAdapter`: integración con Payment Link API (tarjetas, Nequi, Daviplata, PSE)
+- Se creó `PayUAdapter`: integración con WebCheckout + Reports API, firma MD5, multi-país (CO, MX, PE, EC)
+- Se creó `StripeAdapter`: integración con Checkout Sessions (tarjetas internacionales, Apple Pay, Google Pay)
+- Se creó tabla `payment_gateway_config` (migración `1749600054000`): configuración de proveedores por admin con credenciales JSONB, métodos soportados, comisión y flag sandbox
+- Se creó endpoint `GET /api/payments/providers`: lista proveedores activos con métodos soportados
+- Se creó endpoint `PUT /api/payments/providers/:provider` (admin): actualiza credenciales, activa/desactiva, marca como default
+- Se creó endpoint `POST /api/payments/gateway/checkout`: checkout unificado — acepta `provider` opcional, usa default si no se especifica
+- Se creó endpoint `POST /api/payments/gateway/webhook/:provider`: webhook handler genérico que rutea al adapter correcto
+- Cada proveedor se activa solo si tiene env vars configuradas (lazy initialization)
+- Procesamiento automático de pagos aprobados: inscripciones, tienda, suscripciones
+
+### Agregado
+
+#### Facturación Electrónica DIAN + Recibos Automáticos
+- Se creó `InvoiceService` (`modules/invoicing/invoice.service.ts`): genera facturas electrónicas vía proveedores DIAN (Alegra, Siigo, Saphety, directo) o recibos/comprobantes cuando no hay proveedor configurado
+- Se creó `generateReceiptHtml` (`modules/invoicing/receipt-pdf.service.ts`): genera HTML profesional de factura/recibo con formato DIAN (CUFE, resolución, datos empresa/cliente, items con IVA)
+- Se creó tabla `invoices` (migración `1749600055000`): almacena facturas con número consecutivo, CUFE, items JSONB, totales, estado DIAN y respuesta del proveedor
+- Se creó tabla `invoice_config`: configuración centralizada (proveedor, credenciales API, datos empresa, prefijo, resolución DIAN, rango autorizado, IVA)
+- Se creó endpoint `GET /api/invoicing/config` (admin): obtiene configuración actual
+- Se creó endpoint `PUT /api/invoicing/config` (admin): actualiza configuración (proveedor, datos empresa, resolución)
+- Se creó endpoint `POST /api/invoicing/generate`: genera factura/recibo manualmente
+- Se creó endpoint `GET /api/invoicing/list`: lista facturas con filtros
+- Se creó endpoint `GET /api/invoicing/:id`: obtiene factura individual
+- Se creó endpoint `GET /api/invoicing/:id/receipt`: retorna HTML del recibo imprimible (sin auth para compartir por link)
+- Generación automática: cuando un pago es confirmado vía webhook, se genera factura/recibo automáticamente si `auto_invoice_on_payment = true`
+- CUFE generado con SHA-384 (simplificado — producción requiere campos DIAN completos)
+- Validación de rango: si el consecutivo excede el rango autorizado, lanza error pidiendo nueva resolución
+- Integración con `PaymentGatewayManager.processApprovedPayment`: al confirmar pago, crea factura con datos del usuario y la transacción
+
+### Agregado
+
+#### Push Notifications FCM (completo)
+- Se creó `PushNotificationService` (`modules/push-notification.service.ts`): envío real de notificaciones push vía FCM HTTP v1 API con autenticación JWT (service account)
+- Métodos: `sendToUser`, `sendToUsers`, `sendToTournament`, `sendToTeam` con batching (máx 500 por request)
+- Token caching OAuth2 (1 hora) para evitar re-autenticación en cada envío
+- Limpieza automática de tokens inválidos/expirados (deactivate en DB)
+- Templates predefinidos: `fixturePublished`, `matchReminder`, `matchFinished`, `scheduleChange`, `mvpSelected`, `enrollmentConfirmed`
+- Modo dev: si no hay credenciales Firebase, logea la notificación sin enviar
+- Se creó endpoint `POST /api/push/send` (admin/organizer): envío manual de push a tournament, team o user
+- Se creó endpoint `POST /api/matches/:matchId/on-finished`: hook post-finish que dispara push a ambos equipos + matchday report
+- Variables: `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`
+
+#### Reporte Post-Jornada por Email (completo)
+- Se creó `MatchdayReportService` (`modules/matchday-report.service.ts`): detecta cuando todos los partidos de un torneo en una fecha están finalizados y envía resumen por email
+- Email incluye: resultados de todos los partidos, tabla de posiciones actualizada (top 10), top 5 goleadores
+- Destinatarios automáticos: todos los jugadores con email + organizador del torneo
+- HTML responsive con diseño profesional (encabezado azul, tablas, colores por victoria/derrota)
+- Se integra vía `POST /api/matches/:matchId/on-finished` — se ejecuta como side-effect al finalizar partido
+
+#### API Pública Documentada (OpenAPI 3.0)
+- Se creó `openapi.yaml` con documentación completa de 20+ endpoints: públicos, auth, pagos, facturación, módulos
+- Se creó endpoint `GET /api/docs/openapi.yaml` para servir el spec
+- Se creó endpoint `GET /api/docs` con Swagger UI embebido (CDN) para exploración interactiva
+- Incluye schemas de respuesta (`PaginatedResponse`, `ApiResponse`), security schemes (cookie + bearer), y tags organizados por dominio

@@ -17,20 +17,32 @@ export class TournamentsRepository {
   // ── Tournaments ───────────────────────────────────────────────────────────
 
   async findAll(filters: ListTournamentsQuery): Promise<PagedResult<Tournament>> {
-    const conditions: string[] = ['is_deleted = false'];
+    const conditions: string[] = ['t.is_deleted = false'];
     const values: unknown[] = [];
     let idx = 1;
 
+    // Ownership filter: non-admin users only see tournaments they are staff of OR linked to via teams
+    const ownerUserId = (filters as Record<string, unknown>)['userId'];
+    if (ownerUserId) {
+      conditions.push(`(
+        EXISTS (SELECT 1 FROM tournament_staff ts WHERE ts.tournament_id = t.id AND ts.user_id = $${idx})
+        OR EXISTS (SELECT 1 FROM team_members tm JOIN teams te ON te.id = tm.team_id WHERE te.tournament_id = t.id AND tm.user_id = $${idx})
+        OR EXISTS (SELECT 1 FROM players pl JOIN teams te ON te.id = pl.team_id WHERE te.tournament_id = t.id AND pl.user_id = $${idx})
+      )`);
+      values.push(ownerUserId);
+      idx++;
+    }
+
     if (filters.sportId) {
-      conditions.push(`sport_id = $${idx++}`);
+      conditions.push(`t.sport_id = $${idx++}`);
       values.push(filters.sportId);
     }
     if (filters.status) {
-      conditions.push(`status = $${idx++}`);
+      conditions.push(`t.status = $${idx++}`);
       values.push(filters.status);
     }
     if (filters.season) {
-      conditions.push(`season = $${idx++}`);
+      conditions.push(`t.season = $${idx++}`);
       values.push(filters.season);
     }
 
@@ -43,9 +55,9 @@ export class TournamentsRepository {
 
     // COUNT(*) OVER() gives total matching rows in one query (no separate COUNT needed)
     const result = await this.pool.query<TournamentRow & { _total: string }>(
-      `SELECT *, COUNT(*) OVER()::int AS _total
-       FROM tournaments ${where}
-       ORDER BY created_at DESC
+      `SELECT t.*, COUNT(*) OVER()::int AS _total
+       FROM tournaments t ${where}
+       ORDER BY t.created_at DESC
        LIMIT $${idx++} OFFSET $${idx}`,
       values,
     );

@@ -4,6 +4,25 @@
 
 ### Agregado
 
+#### Vista de Llaves visual (mapa conceptual del torneo)
+- Se creó la migración `1749600058000_add-match-round` que agrega la columna `matches.round` (varchar(50)) + índice `idx_matches_phase_round`. Cierra un hueco de esquema: la generación de eliminatorias (`generateKnockoutFromStandings`, `advanceKnockout`, `generateKnockoutByCup`) ya escribía `round` pero la columna no existía
+- Se extendió el DTO de partidos (`mapMatchRow` + tipo `Match` compartido) con `round` y campos enriquecidos: `homeTeamImageUrl`, `awayTeamImageUrl`, `homeColorPrimary`, `awayColorPrimary`
+- `findAll` de partidos ahora hace join con `teams.image_url` y `color_primary` para exponer escudos y colores
+- El endpoint de posiciones por grupo (`getByGroups`) ahora incluye `teamImageUrl` y `teamColor` para renderizar escudos en las tarjetas de grupo
+- Frontend: se reconstruyó `tournament-bracket` como un mapa conceptual — muestra la fase de grupos (tarjetas por grupo con escudos, ranking y equipos que clasifican) conectada a la fase eliminatoria (árbol de llaves con escudos, estados en vivo/ganador y partido por el 3er puesto). Soporta múltiples copas (Oro/Plata/etc.) agrupando fases por nombre, y temática visual por deporte (icono + color de acento)
+- El componente compartido `Bracket` ahora muestra escudos de equipo (o iniciales sobre color del equipo)
+
+
+
+#### Acciones rápidas en tarjeta de jugador y preview de documentos
+- Se extendió el endpoint `GET /api/players` para retornar `phone`, `email`, `documentFrontUrl`, `documentBackUrl` y `epsFileUrl` (join con `users`)
+- Se corrigió `findPlayersByTeam` en el repositorio de equipos para incluir datos personales del usuario vinculado (join con `users`), habilitando acciones rápidas en el detalle del equipo
+
+### Corregido
+- Se corrigió el preview de foto y documentos en el formulario de edición de jugador — ahora usa signals reactivos (`photoUrlSig`, `docFrontUrlSig`, `docBackUrlSig`, `epsUrlSig`) enlazados a `[currentUrl]` para reflejar imágenes al cargar y al prellenar por documento
+- Se corrigió la pérdida de foto y documentos al crear/editar jugador: `createPlayer` no guardaba `photoUrl`/`documentFrontUrl`/`documentBackUrl`/`epsFileUrl` en el usuario (ni al crear usuario nuevo ni al vincular uno existente), y `updatePlayer` en el servicio no reenviaba los campos personales al repositorio. Ahora ambos flujos persisten los archivos en la tabla `users` (verificado con prueba de round-trip contra la BD)
+- Se agregaron `photoUrl`/`documentFrontUrl`/`documentBackUrl`/`epsFileUrl` a `CreatePlayerInput` y al forwarding en `TeamsService.createPlayer` y `TeamsService.updatePlayer`
+
 #### Feature 1: Log de eventos enriquecido con marcador parcial y notificaciones
 - Se agregó columna `partial_score` (jsonb) a la tabla `match_events` — almacena marcador al momento del evento
 - Se enriqueció `getEvents` con `player_jersey` del jugador involucrado

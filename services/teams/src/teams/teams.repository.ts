@@ -59,16 +59,28 @@ export class TeamsRepository {
   }
 
   async findAll(filters: ListTeamsQuery): Promise<PagedResult<Team>> {
-    const conditions: string[] = ['is_deleted = false'];
+    const conditions: string[] = ['t.is_deleted = false'];
     const values: unknown[] = [];
     let idx = 1;
 
+    // Ownership filter: non-admin users only see teams from tournaments they belong to
+    if ((filters as Record<string, unknown>)['userId']) {
+      const uid = (filters as Record<string, unknown>)['userId'];
+      conditions.push(`(
+        EXISTS (SELECT 1 FROM tournament_staff ts WHERE ts.tournament_id = t.tournament_id AND ts.user_id = $${idx})
+        OR EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = t.id AND tm.user_id = $${idx})
+        OR EXISTS (SELECT 1 FROM players pl WHERE pl.team_id = t.id AND pl.user_id = $${idx})
+      )`);
+      values.push(uid);
+      idx++;
+    }
+
     if (filters.tournamentId) {
-      conditions.push(`tournament_id = $${idx++}`);
+      conditions.push(`t.tournament_id = $${idx++}`);
       values.push(filters.tournamentId);
     }
     if (filters.search) {
-      conditions.push(`(name ILIKE $${idx} OR short_name ILIKE $${idx})`);
+      conditions.push(`(t.name ILIKE $${idx} OR t.short_name ILIKE $${idx})`);
       values.push(`%${filters.search}%`);
       idx++;
     }
@@ -81,9 +93,9 @@ export class TeamsRepository {
     values.push(pageSize, offset);
 
     const result = await this.pool.query<TeamRow & { _total: string }>(
-      `SELECT *, COUNT(*) OVER()::int AS _total
-       FROM teams ${where}
-       ORDER BY name ASC
+      `SELECT t.*, COUNT(*) OVER()::int AS _total
+       FROM teams t ${where}
+       ORDER BY t.name ASC
        LIMIT $${idx++} OFFSET $${idx}`,
       values,
     );
@@ -214,7 +226,13 @@ export class TeamsRepository {
 
   async findPlayersByTeam(teamId: string): Promise<Player[]> {
     const result = await this.pool.query<PlayerRow>(
-      `SELECT * FROM players WHERE team_id = $1 ORDER BY jersey_number ASC`,
+      `SELECT p.*,
+              u.document_type, u.document_number, u.email, u.phone, u.birth_date,
+              u.photo_url, u.document_front_url, u.document_back_url, u.eps_file_url
+       FROM players p
+       LEFT JOIN users u ON u.id = p.user_id
+       WHERE p.team_id = $1
+       ORDER BY p.jersey_number ASC`,
       [teamId],
     );
     return result.rows.map(mapPlayerRow);
@@ -222,7 +240,12 @@ export class TeamsRepository {
 
   async findPlayerById(teamId: string, playerId: string): Promise<Player> {
     const result = await this.pool.query<PlayerRow>(
-      `SELECT * FROM players WHERE id = $1 AND team_id = $2`,
+      `SELECT p.*,
+              u.document_type, u.document_number, u.email, u.phone, u.birth_date,
+              u.photo_url, u.document_front_url, u.document_back_url, u.eps_file_url
+       FROM players p
+       LEFT JOIN users u ON u.id = p.user_id
+       WHERE p.id = $1 AND p.team_id = $2`,
       [playerId, teamId],
     );
     if (result.rowCount === 0) throw new NotFoundError('Player', playerId);
@@ -266,6 +289,28 @@ export class TeamsRepository {
 
       if (existingUser.rowCount && existingUser.rowCount > 0) {
         userId = existingUser.rows[0].id;
+        // Fill in any personal data the existing user is missing (only overwrite
+        // when a value is provided, using COALESCE to preserve existing data).
+        await this.pool.query(
+          `UPDATE users SET
+             phone              = COALESCE($2, phone),
+             birth_date         = COALESCE($3, birth_date),
+             photo_url          = COALESCE($4, photo_url),
+             document_front_url = COALESCE($5, document_front_url),
+             document_back_url  = COALESCE($6, document_back_url),
+             eps_file_url       = COALESCE($7, eps_file_url),
+             updated_at         = NOW()
+           WHERE id = $1`,
+          [
+            userId,
+            input.phone || null,
+            input.birthDate || null,
+            input.photoUrl || null,
+            input.documentFrontUrl || null,
+            input.documentBackUrl || null,
+            input.epsFileUrl || null,
+          ],
+        );
       } else {
         // Create new user with document as password
         const bcrypt = await import('bcrypt');
@@ -273,8 +318,10 @@ export class TeamsRepository {
         const email = input.email || `${input.documentNumber}@player.olimpicapp.local`;
 
         const newUser = await this.pool.query<{ id: string }>(
-          `INSERT INTO users (name, email, document_type, document_number, phone, birth_date, password_hash, must_change_password, is_active)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, true, true)
+          `INSERT INTO users (name, email, document_type, document_number, phone, birth_date,
+                              photo_url, document_front_url, document_back_url, eps_file_url,
+                              password_hash, must_change_password, is_active)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, true, true)
            RETURNING id`,
           [
             input.name,
@@ -283,6 +330,10 @@ export class TeamsRepository {
             input.documentNumber,
             input.phone || null,
             input.birthDate || null,
+            input.photoUrl || null,
+            input.documentFrontUrl || null,
+            input.documentBackUrl || null,
+            input.epsFileUrl || null,
             passwordHash,
           ],
         );
@@ -323,17 +374,54 @@ export class TeamsRepository {
     if (input.position     !== undefined) { fields.push(`position = $${idx++}`);      values.push(input.position); }
     if (input.isActive     !== undefined) { fields.push(`is_active = $${idx++}`);     values.push(input.isActive); }
 
-    if (fields.length === 0) throw new BusinessRuleError('No fields to update');
+    // The players table only holds team-link data; personal data lives in users.
+    // Update the linked user's personal fields when provided.
+    const userFields: string[] = [];
+    const userValues: unknown[] = [];
+    let uidx = 1;
+    if (input.documentType     !== undefined) { userFields.push(`document_type = $${uidx++}`);      userValues.push(input.documentType); }
+    if (input.documentNumber   !== undefined) { userFields.push(`document_number = $${uidx++}`);    userValues.push(input.documentNumber); }
+    if (input.email            !== undefined) { userFields.push(`email = $${uidx++}`);              userValues.push(input.email); }
+    if (input.phone            !== undefined) { userFields.push(`phone = $${uidx++}`);              userValues.push(input.phone); }
+    if (input.birthDate        !== undefined) { userFields.push(`birth_date = $${uidx++}`);         userValues.push(input.birthDate || null); }
+    if (input.photoUrl         !== undefined) { userFields.push(`photo_url = $${uidx++}`);          userValues.push(input.photoUrl); }
+    if (input.documentFrontUrl !== undefined) { userFields.push(`document_front_url = $${uidx++}`); userValues.push(input.documentFrontUrl); }
+    if (input.documentBackUrl  !== undefined) { userFields.push(`document_back_url = $${uidx++}`);  userValues.push(input.documentBackUrl); }
+    if (input.epsFileUrl       !== undefined) { userFields.push(`eps_file_url = $${uidx++}`);       userValues.push(input.epsFileUrl); }
 
-    values.push(playerId, teamId);
+    if (fields.length === 0 && userFields.length === 0) throw new BusinessRuleError('No fields to update');
 
     try {
+      // Update the linked user first (if there are personal fields)
+      if (userFields.length > 0) {
+        const linkResult = await this.pool.query<{ user_id: string | null }>(
+          `SELECT user_id FROM players WHERE id = $1 AND team_id = $2`,
+          [playerId, teamId],
+        );
+        const userId = linkResult.rows[0]?.user_id;
+        if (userId) {
+          userFields.push(`updated_at = NOW()`);
+          userValues.push(userId);
+          await this.pool.query(
+            `UPDATE users SET ${userFields.join(', ')} WHERE id = $${uidx}`,
+            userValues,
+          );
+        }
+      }
+
+      // If no players-table fields changed, just return the current player
+      if (fields.length === 0) {
+        return this.findPlayerById(teamId, playerId);
+      }
+
+      values.push(playerId, teamId);
       const result = await this.pool.query<PlayerRow>(
         `UPDATE players SET ${fields.join(', ')} WHERE id = $${idx} AND team_id = $${idx + 1} RETURNING *`,
         values,
       );
       if (result.rowCount === 0) throw new NotFoundError('Player', playerId);
-      return mapPlayerRow(result.rows[0]);
+      // Re-fetch with user JOIN so the response includes updated personal data
+      return this.findPlayerById(teamId, playerId);
     } catch (err: unknown) {
       if (err instanceof Error && 'code' in err && (err as NodeJS.ErrnoException).code === '23505') {
         throw new ConflictError(`Jersey number ${input.jerseyNumber} is already taken in this team`);

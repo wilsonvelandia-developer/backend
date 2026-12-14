@@ -200,6 +200,7 @@ export class StandingsRepository {
     groupName: string;
     standings: Array<{
       teamId: string; teamName: string; teamShort: string | null;
+      teamImageUrl: string | null; teamColor: string | null;
       played: number; wins: number; draws: number; losses: number;
       points: number; scoreFor: number; scoreAgainst: number;
       scoreDiff: number; setsWon: number; setsLost: number;
@@ -221,8 +222,10 @@ export class StandingsRepository {
     // Load groups with team info
     const groupsResult = await this.pool.query<{
       team_id: string; team_name: string; team_short: string | null; group_name: string;
+      team_image_url: string | null; team_color: string | null;
     }>(
-      `SELECT tg.team_id, t.name AS team_name, t.short_name AS team_short, tg.group_name
+      `SELECT tg.team_id, t.name AS team_name, t.short_name AS team_short, tg.group_name,
+              t.image_url AS team_image_url, t.color_primary AS team_color
        FROM team_groups tg
        JOIN teams t ON t.id = tg.team_id
        WHERE tg.tournament_id = $1
@@ -330,6 +333,8 @@ export class StandingsRepository {
           teamId:         t.team_id,
           teamName:       t.team_name,
           teamShort:      t.team_short,
+          teamImageUrl:   t.team_image_url,
+          teamColor:      t.team_color,
           played:         s.played,
           wins:           s.wins,
           draws:          s.draws,
@@ -369,6 +374,7 @@ export class StandingsRepository {
       groupName: string;
       standings: Array<{
         teamId: string; teamName: string; teamShort: string | null;
+        teamImageUrl: string | null; teamColor: string | null;
         played: number; wins: number; draws: number; losses: number;
         points: number; scoreFor: number; scoreAgainst: number;
         scoreDiff: number; setsWon: number; setsLost: number;

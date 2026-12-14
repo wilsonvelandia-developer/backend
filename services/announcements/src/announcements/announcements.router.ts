@@ -25,7 +25,10 @@ export function buildAnnouncementsRouter(service: AnnouncementsService): Router 
   router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const q = announcementQuerySchema.parse(req.query);
-      const announcements = await service.getAll(q.tournamentId, q.priority);
+      // Data isolation: non-admin only sees announcements they authored or from their tournaments
+      const roles = JSON.parse((req.headers['x-user-roles'] as string) ?? '[]') as string[];
+      const ownerUserId = roles.includes('admin') ? undefined : (req.headers['x-user-id'] as string | undefined);
+      const announcements = await service.getAll(q.tournamentId, q.priority, ownerUserId);
       res.json({ data: announcements });
     } catch (err) {
       if (err instanceof ZodError) return next(new ValidationError('Invalid query', parseZodError(err)));
@@ -61,14 +64,16 @@ export function buildAnnouncementsRouter(service: AnnouncementsService): Router 
     }
   });
 
-  // PUT /announcements/:id
+  // PUT /announcements/:id — only author or admin
   router.put('/:id', requireRole('admin', 'organizer'), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { id } = announcementIdSchema.parse(req.params);
       const dto = updateAnnouncementSchema.parse(req.body);
       // Sanitize content on update as well
       if (dto.content) dto.content = sanitizeHtml(dto.content);
-      const announcement = await service.update(id, dto);
+      const roles = JSON.parse((req.headers['x-user-roles'] as string) ?? '[]') as string[];
+      const userId = req.headers['x-user-id'] as string | undefined;
+      const announcement = await service.update(id, dto, userId, roles.includes('admin'));
       res.json({ data: announcement });
     } catch (err) {
       if (err instanceof ZodError) return next(new ValidationError('Invalid announcement data', parseZodError(err)));
@@ -76,11 +81,13 @@ export function buildAnnouncementsRouter(service: AnnouncementsService): Router 
     }
   });
 
-  // DELETE /announcements/:id
-  router.delete('/:id', requireRole('admin'), async (req: Request, res: Response, next: NextFunction) => {
+  // DELETE /announcements/:id — only author or admin
+  router.delete('/:id', requireRole('admin', 'organizer'), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { id } = announcementIdSchema.parse(req.params);
-      await service.delete(id);
+      const roles = JSON.parse((req.headers['x-user-roles'] as string) ?? '[]') as string[];
+      const userId = req.headers['x-user-id'] as string | undefined;
+      await service.delete(id, userId, roles.includes('admin'));
       res.status(204).send();
     } catch (err) {
       if (err instanceof ZodError) return next(new ValidationError('Invalid id', parseZodError(err)));

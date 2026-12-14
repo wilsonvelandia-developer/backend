@@ -8,10 +8,21 @@ import { VenueRow, Venue, CreateVenueInput, UpdateVenueInput, mapVenueRow } from
 export class VenuesRepository {
   constructor(private readonly pool: Pool) {}
 
-  async findAll(tournamentId?: string, search?: string): Promise<Venue[]> {
+  async findAll(tournamentId?: string, search?: string, ownerUserId?: string): Promise<Venue[]> {
     const conditions: string[] = [];
     const values: unknown[] = [];
     let idx = 1;
+
+    // Ownership filter: non-admin users only see venues they created OR that are used in their tournaments
+    if (ownerUserId) {
+      conditions.push(`(
+        created_by = $${idx}
+        OR EXISTS (SELECT 1 FROM tournament_staff ts WHERE ts.tournament_id = venues.tournament_id AND ts.user_id = $${idx})
+        OR EXISTS (SELECT 1 FROM tournament_venues tv JOIN tournament_staff ts ON ts.tournament_id = tv.tournament_id WHERE tv.venue_id = venues.id AND ts.user_id = $${idx})
+      )`);
+      values.push(ownerUserId);
+      idx++;
+    }
 
     if (tournamentId) {
       conditions.push(`tournament_id = $${idx}`);
@@ -32,6 +43,14 @@ export class VenuesRepository {
     return result.rows.map(mapVenueRow);
   }
 
+  /** Returns the creator (owner) of a venue, or null if none. */
+  async getOwner(id: string): Promise<string | null> {
+    const result = await this.pool.query<{ created_by: string | null }>(
+      `SELECT created_by FROM venues WHERE id = $1`, [id],
+    );
+    return result.rows[0]?.created_by ?? null;
+  }
+
   async findById(id: string): Promise<Venue> {
     const result = await this.pool.query<VenueRow>(
       `SELECT * FROM venues WHERE id = $1`,
@@ -41,15 +60,15 @@ export class VenuesRepository {
     return mapVenueRow(result.rows[0]);
   }
 
-  async create(input: CreateVenueInput): Promise<Venue> {
+  async create(input: CreateVenueInput, createdBy?: string): Promise<Venue> {
     const result = await this.pool.query<VenueRow>(
-      `INSERT INTO venues (tournament_id, name, address, city, location_url, map_url, capacity, surface_type, image_url, phone, email, description)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      `INSERT INTO venues (tournament_id, name, address, city, location_url, map_url, capacity, surface_type, image_url, phone, email, description, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
        RETURNING *`,
       [
         input.tournamentId, input.name, input.address, input.city,
         input.locationUrl, input.mapUrl, input.capacity, input.surfaceType,
-        input.imageUrl, input.phone, input.email, input.description,
+        input.imageUrl, input.phone, input.email, input.description, createdBy ?? null,
       ],
     );
     return mapVenueRow(result.rows[0]);
