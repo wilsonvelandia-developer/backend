@@ -37,3 +37,11 @@ coverage/
 
 # Unified build output
 dist-unified/
+
+# User uploads (photos and documents, personal data)
+uploads/
+
+# One-off local maintenance scripts (may contain credentials)
+check-*.js
+fix-*.js
+_tmp_*.js
